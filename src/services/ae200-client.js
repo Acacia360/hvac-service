@@ -144,7 +144,8 @@ class AE200Client {
         this._pollTimer      = null;
         this._polling        = false;      // guards against overlapping _pollAllUnits runs
         this._sendQueue      = Promise.resolve(); // serializes _send calls — protocol has no per-request correlation ID
-        this.onStateUpdate   = null;       // callback: (states) => {}
+        this._recentCommands = new Map();  // group -> ms timestamp of the last command this service sent
+        this.onStateUpdate   = null;       // callback: (states, origin) => {}, origin: "notify" | "poll"
     }
 
     // ── Connect & Auth ──────────────────────────────────────────────────────
@@ -306,7 +307,7 @@ class AE200Client {
      * Returns { states, failed, skipped }: `states` holds only the groups read fresh in this cycle
      * (never stale cached ones), `failed` lists each group whose read failed and why.
      */
-    async _pollAllUnits() {
+    async _pollAllUnits({ emit = true } = {}) {
         if (this._polling) {
             console.warn(`[${this.ip}] Skipping poll — previous cycle still in progress`);
             return { states: {}, failed: [], skipped: true };
@@ -324,7 +325,7 @@ class AE200Client {
             }
             if (failed.length > 0)
                 console.warn(`[${this.ip}] ${failed.length}/${this.groups.length} group read(s) failed`);
-            if (this.onStateUpdate && Object.keys(states).length > 0) this.onStateUpdate(states);
+            if (emit && this.onStateUpdate && Object.keys(states).length > 0) this.onStateUpdate(states, 'poll');
         } finally {
             this._polling = false;
         }
@@ -339,7 +340,7 @@ class AE200Client {
                 updated[groupId] = await this.readGroup(groupId);
             } catch (_) {}
         }
-        if (this.onStateUpdate && Object.keys(updated).length > 0) this.onStateUpdate(updated);
+        if (this.onStateUpdate && Object.keys(updated).length > 0) this.onStateUpdate(updated, 'notify');
     }
 
     /**
@@ -387,12 +388,19 @@ class AE200Client {
             this.lastStates[group] = next;
             changed[group] = next;
         }
-        if (this.onStateUpdate && Object.keys(changed).length > 0) this.onStateUpdate(changed);
+        if (this.onStateUpdate && Object.keys(changed).length > 0) this.onStateUpdate(changed, 'notify');
+    }
+
+    /** True if this service sent a command to `group` within the window — its push is then our own echo. */
+    isRecentlyCommanded(group, windowMs = 15000) {
+        const at = this._recentCommands.get(String(group));
+        return at != null && Date.now() - at < windowMs;
     }
 
     /** Control a group */
     async controlGroup(groupId, params) {
         this._ensureConnected();
+        this._recentCommands.set(String(groupId), Date.now());
         const currentMode = this.lastStates[groupId]?.mode;
         const resp = await this._send(buildControlXml(groupId, params, currentMode), 'Mnet');
         if (resp.includes('getErrorResponse')) {
@@ -418,10 +426,11 @@ class AE200Client {
     /**
      * Force a live read of every group, on demand (no timer, no device push involved).
      * Throws if the controller session is down; otherwise resolves to { states, failed, skipped }.
+     * Does not fire onStateUpdate — the caller persists the returned states itself.
      */
     async refreshAll() {
         this._ensureConnected();
-        return this._pollAllUnits();
+        return this._pollAllUnits({ emit: false });
     }
 
     /** Get cached states (instant, no WS call) */

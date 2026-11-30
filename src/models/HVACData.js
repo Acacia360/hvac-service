@@ -30,6 +30,12 @@ const HVACData = sequelize.define('HVACData', {
     hvac_temperature: {
         type: DataTypes.STRING
     },
+    hvac_temperature_cool: {
+        type: DataTypes.STRING
+    },
+    hvac_temperature_heat: {
+        type: DataTypes.STRING
+    },
     hvac_fan_speed: {
         type: DataTypes.STRING
     },
@@ -41,6 +47,15 @@ const HVACData = sequelize.define('HVACData', {
     },
     hvac_controller_ip: {
         type: DataTypes.STRING
+    },
+    /** Where the change came from:
+     *  app    — sent through this service's control API
+     *  onsite — made at the building (wall remote, AE-200E screen or web UI), pushed by the controller
+     *  poll   — found by a live read (health check / refresh) without a matching push */
+    hvac_source: {
+        type: DataTypes.STRING,
+        allowNull: false,
+        defaultValue: 'app',
     },
     timestamp: {
         type: DataTypes.DATE,

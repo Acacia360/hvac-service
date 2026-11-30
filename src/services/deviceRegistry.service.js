@@ -16,6 +16,55 @@ const POLL_INTERVAL = Number(process.env.POLL_INTERVAL || 30);
 // clients map: ip → AE200Client instance
 const clients = {};
 
+// Per-controller write queue: pushes can arrive back-to-back, and each sync reads the stored row
+// to detect changes, so writes for one controller must not interleave.
+const persistQueues = {};
+
+/**
+ * Store live states for one controller, push them to dashboards, and (with `source`) record
+ * changed settings in HVAC_Data. Serialized per controller. Rejects if the DB write fails.
+ */
+function persistStates(ip, states, source) {
+    if (!states || Object.keys(states).length === 0) return Promise.resolve({ updated: [], untracked: [], changed: [] });
+    const run = () => {
+        wsHub.broadcast(ip, states);
+        return syncStatesToDb(ip, states, source ? { source } : {});
+    };
+    const result = (persistQueues[ip] || Promise.resolve()).then(run, run);
+    persistQueues[ip] = result.catch(() => {});
+    return result;
+}
+
+/** Store the state returned by a command sent through the API and log it as an "app" action. */
+async function persistCommandResult(ip, group, state) {
+    const row = await HVAC.findOne({ where: { hvac_controller_ip: ip, hvac_group_id: Number(group) } });
+    if (!row) return null;
+    await row.update(stateToHvacFields(state));
+    await recordAction(row, state, 'app');
+    return row;
+}
+
+/** Handles states the client produces on its own (device pushes, or timer polling if enabled). */
+function handleClientStates(ip, client, states, origin) {
+    const logError = err => console.error(`[${ip}] Failed to sync ${origin} states to DB:`, err.message);
+
+    if (origin !== 'notify') {
+        persistStates(ip, states, 'poll').catch(logError);
+        return;
+    }
+
+    // A push right after one of our own commands is the controller echoing it — the API already
+    // logged that action, so store the state without a second history row. Everything else was
+    // changed at the building.
+    const echoes = {};
+    const onsite = {};
+    for (const [group, state] of Object.entries(states)) {
+        (client.isRecentlyCommanded(group) ? echoes : onsite)[group] = state;
+    }
+    persistStates(ip, echoes).catch(logError);
+    persistStates(ip, onsite, 'onsite').catch(logError);
+}
+
 function isValidIP(ip) {
     return /^(\d{1,3}\.){3}\d{1,3}$/.test(ip);
 }
@@ -41,16 +90,19 @@ async function getOrCreateClient(ip) {
 
     // Attach before connecting: if the first connect fails, the client keeps retrying in the
     // background and must still push states once it reconnects.
-    client.onStateUpdate = (states) => {
-        console.log(`[${ip}] State refreshed — ${Object.keys(states).length} units`);
-        syncStatesToDb(ip, states).catch(err =>
-            console.error(`[${ip}] Failed to sync polled states to DB:`, err.message)
-        );
-        wsHub.broadcast(ip, states);
+    client.onStateUpdate = (states, origin) => {
+        console.log(`[${ip}] State update (${origin}) — ${Object.keys(states).length} units`);
+        handleClientStates(ip, client, states, origin);
     };
 
     await client.connect();
     // client.startPolling(POLL_INTERVAL);
+
+    // Read every group once so the client knows each room's current mode — a push only carries
+    // the attributes that changed, and the setpoint slot it uses depends on the mode.
+    client.refreshAll()
+        .then(r => persistStates(ip, r.states, 'poll'))
+        .catch(err => console.error(`[${ip}] Initial read failed:`, err.message));
 
     console.log(`[${ip}] ✅ Connected and ready`);
     return client;
@@ -65,14 +117,7 @@ async function controlAll(client, params) {
     for (const g of client.getGroups()) {
         try {
             const state = await client.controlGroup(g.group, params);
-
-            const hvacRow = await HVAC.findOne({
-                where: { hvac_controller_ip: client.ip, hvac_group_id: Number(g.group) },
-            });
-            if (hvacRow) {
-                await hvacRow.update(stateToHvacFields(state));
-                await recordAction(hvacRow, state);
-            }
+            await persistCommandResult(client.ip, g.group, state);
 
             results.push({ group: g.group, name: g.name, success: true, unit: state });
         } catch (err) {
@@ -91,6 +136,8 @@ module.exports = {
     getOrCreateClient,
     getAllClients,
     getKnownControllerIps,
+    persistStates,
+    persistCommandResult,
     controlAll,
     disconnectAll,
 };

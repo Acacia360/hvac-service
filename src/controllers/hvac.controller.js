@@ -1,6 +1,6 @@
 const { ok, fail } = require('../utils/response');
 const HVAC = require('../models/HVAC');
-const { getOrCreateClient } = require('../services/deviceRegistry.service');
+const { getOrCreateClient, persistStates } = require('../services/deviceRegistry.service');
 const { syncStatesToDb, stateToHvacFields } = require('../services/hvacSync.service');
 const { recordAction } = require('../services/hvacHistory.service');
 
@@ -10,8 +10,8 @@ async function getRoomsByController(req, res) {
 
     try {
         const client = await getOrCreateClient(ip);
-        await client.refreshAll();
-        await syncStatesToDb(ip, client.getCachedStates());
+        const result = await client.refreshAll();
+        await persistStates(ip, result.states, 'poll');
     } catch (err) {
         console.error(`[${ip}] Live refresh failed, serving last known DB state:`, err.message);
     }
@@ -65,7 +65,7 @@ async function controlRoom(req, res) {
     }
 
     await room.update(stateToHvacFields(state));
-    await recordAction(room, state);
+    await recordAction(room, state, 'app');
 
     ok(res, { message: `Room ${room.hvac_id} updated`, room });
 }

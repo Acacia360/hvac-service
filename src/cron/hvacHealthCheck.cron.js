@@ -6,8 +6,7 @@
  */
 
 const cron = require('node-cron');
-const { getKnownControllerIps, getOrCreateClient } = require('../services/deviceRegistry.service');
-const { syncStatesToDb } = require('../services/hvacSync.service');
+const { getKnownControllerIps, getOrCreateClient, persistStates } = require('../services/deviceRegistry.service');
 const { reportControllerFailure, reportControllerRecovered } = require('../services/deviceHealth.service');
 
 const MAX_LISTED_GROUPS = 10;
@@ -64,9 +63,10 @@ async function processController(ip) {
         return;
     }
 
-    // 4. Persist only the groups read fresh this cycle (never stale cached values).
+    // 4. Persist only the groups read fresh this cycle (never stale cached values). Settings that
+    //    changed without a push (e.g. while disconnected) are logged to HVAC_Data as "poll".
     try {
-        await syncStatesToDb(ip, result.states);
+        await persistStates(ip, result.states, 'poll');
     } catch (err) {
         console.error(`[HealthCheck] [${ip}] DB write failed:`, err.message);
         await reportControllerFailure(ip, err.message, 'db_write_error');
