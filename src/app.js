@@ -58,6 +58,7 @@ app.use((req, res) => {
             'GET  /api/hvac/:ip  ← HVAC room records for one controller',
             'GET  /api/hvac/:ip/sync  ← pull live states + persist into HVAC rows',
             'POST /api/hvac/:hvacId/control  ← control one room by HVAC id, persist result',
+            'GET  /api/hvac/room/:roomId/history?from&to  ← setpoint history for a platform room',
         ]
     });
 });

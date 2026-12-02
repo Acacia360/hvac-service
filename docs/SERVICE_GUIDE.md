@@ -228,6 +228,7 @@ The base URL is `http://<host>:3029`. **JWT** means the request needs `Authoriza
 | GET | `/api/hvac/:ip` | open | Live-refreshes the controller, saves the result, and returns its rooms sorted by group. If the refresh fails, it returns stored data. It returns 404 if the IP has no rooms. |
 | GET | `/api/hvac/:ip/sync` | open | Saves the client's *cached* states (no live read). Returns `updatedCount` and `untrackedGroups`. Returns 409 if nothing is cached yet. |
 | POST | `/api/hvac/:hvacId/control` | open | Controls one room by `hvac_id`, updates its row and adds a history row. |
+| GET | `/api/hvac/room/:roomId/history?from&to` | open | Setpoint history for a platform room (`hvac_room_id`): every `HVAC_Data` row in the window, the last row before `from`, and each unit's live state (`current`). Times are ISO; defaults to the last 48 hours. Used by the dashboard's stay timeline Comfort tab. |
 
 ### Devices (talk to the controller directly)
 
