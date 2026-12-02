@@ -21,13 +21,25 @@ const clients = {};
 const persistQueues = {};
 
 /**
+ * A unit in controller error carries placeholder values (OFF / FAN / 25.0) — send dashboards only
+ * the error flag, so they keep showing the last real values, same as the DB.
+ */
+function forDashboard(states) {
+    const out = {};
+    for (const [group, s] of Object.entries(states)) {
+        out[group] = s.error === true ? { group: s.group, name: s.name, error: true } : s;
+    }
+    return out;
+}
+
+/**
  * Store live states for one controller, push them to dashboards, and (with `source`) record
  * changed settings in HVAC_Data. Serialized per controller. Rejects if the DB write fails.
  */
 function persistStates(ip, states, source) {
     if (!states || Object.keys(states).length === 0) return Promise.resolve({ updated: [], untracked: [], changed: [] });
     const run = () => {
-        wsHub.broadcast(ip, states);
+        wsHub.broadcast(ip, forDashboard(states));
         return syncStatesToDb(ip, states, source ? { source } : {});
     };
     const result = (persistQueues[ip] || Promise.resolve()).then(run, run);
