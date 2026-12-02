@@ -61,7 +61,15 @@ function buildLoginXml(username, password) {
 }
 
 function buildReadGroupXml(group) {
-    return xmlWrap('getRequest', `<Mnet Group="${group}" Drive="*" Mode="*" SetTemp="*" SetTemp1="*" SetTemp2="*" SetTemp3="*" FanSpeed="*" AirDirection="*" InletTemp="*" />\r\n`);
+    // ErrorSign="ON" means the controller flags the unit as faulty or unreachable (shown as "?" in its
+    // web UI). The other values are then placeholders, not real readings (confirmed on firmware 7.98).
+    return xmlWrap('getRequest', `<Mnet Group="${group}" Drive="*" Mode="*" SetTemp="*" SetTemp1="*" SetTemp2="*" SetTemp3="*" FanSpeed="*" AirDirection="*" InletTemp="*" ErrorSign="*" />\r\n`);
+}
+
+/** ErrorSign="ON"/"OFF" -> true/false; absent -> undefined (unknown, leave stored value alone) */
+function parseErrorSign(value) {
+    if (value == null) return undefined;
+    return value.toUpperCase() === 'ON';
 }
 
 /**
@@ -366,6 +374,7 @@ class AE200Client {
             if (attrs.FanSpeed     != null) next.fanSpeed      = attrs.FanSpeed;
             if (attrs.AirDirection != null) next.airDirection  = attrs.AirDirection;
             if (attrs.InletTemp    != null) next.inletTemp     = formatTemp(attrs.InletTemp);
+            if (attrs.ErrorSign    != null) next.error         = parseErrorSign(attrs.ErrorSign);
 
             // The push only carries the indexed slot that actually changed (e.g. "SetTemp1" for a
             // Cool-mode adjustment) — apply it only when it matches the group's current active mode.
@@ -455,6 +464,7 @@ class AE200Client {
             fanSpeed:     xml.match(/FanSpeed="([^"]+)"/)?.[1]     || null,
             airDirection: xml.match(/AirDirection="([^"]+)"/)?.[1] || null,
             inletTemp:    formatTemp(xml.match(/InletTemp="([^"]+)"/)?.[1]) || null,
+            error:        parseErrorSign(xml.match(/ErrorSign="([^"]+)"/)?.[1]),
             updatedAt:    new Date().toISOString(),
         };
 

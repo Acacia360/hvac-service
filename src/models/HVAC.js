@@ -89,6 +89,18 @@ const HVAC = sequelize.define('HVAC', {
     hvac_inlet_temperature: {
         type: DataTypes.STRING
     },
+    // Controller's ErrorSign for the unit: true = faulty/unreachable ("?" on the AE-200E). While true,
+    // the settings columns keep the last real values instead of the controller's placeholders.
+    hvac_error: {
+        type: DataTypes.BOOLEAN,
+        allowNull: false,
+        defaultValue: false
+    },
+    hvac_error_since: {
+        type: DataTypes.DATE,
+        allowNull: true,
+        defaultValue: null
+    },
     hvac_power_source: {
         type: DataTypes.STRING
     },

@@ -1,8 +1,9 @@
 /**
  * hvacHealthCheck.cron.js
  * Every 30 minutes, live-reads and persists every known HVAC controller, and
- * notifies (via notifications-service) when a controller is unreachable or a
- * DB write fails — mirrors electrical-meter-service's data-logger cron.
+ * notifies (via notifications-service) when a controller is unreachable, rooms
+ * can't be read, the controller reports units in error, or a DB write fails —
+ * mirrors electrical-meter-service's data-logger cron.
  */
 
 const cron = require('node-cron');
@@ -11,14 +12,21 @@ const { reportControllerFailure, reportControllerRecovered } = require('../servi
 
 const MAX_LISTED_GROUPS = 10;
 
+/** "Room 101 [5] (Timeout: Mnet), ..., +3 more" */
+function listGroups(items, describe) {
+    const listed = items.slice(0, MAX_LISTED_GROUPS).map(describe).join(', ');
+    const more = items.length > MAX_LISTED_GROUPS ? `, +${items.length - MAX_LISTED_GROUPS} more` : '';
+    return `${listed}${more}`;
+}
+
 /** "3/47 group(s) could not be read: Room 101 [5] (Timeout: Mnet), ..." */
 function describeFailedGroups(failed, total) {
-    const listed = failed
-        .slice(0, MAX_LISTED_GROUPS)
-        .map(f => `${f.name} [${f.group}] (${f.error})`)
-        .join(', ');
-    const more = failed.length > MAX_LISTED_GROUPS ? `, +${failed.length - MAX_LISTED_GROUPS} more` : '';
-    return `${failed.length}/${total} group(s) could not be read: ${listed}${more}`;
+    return `${failed.length}/${total} group(s) could not be read: ${listGroups(failed, f => `${f.name} [${f.group}] (${f.error})`)}`;
+}
+
+/** "41/41 room(s) in error at the controller (unit not responding): 101 [1], 102 [2], ..." */
+function describeErrorGroups(errored, total) {
+    return `${errored.length}/${total} room(s) in error at the controller (unit not responding): ${listGroups(errored, s => `${s.name} [${s.group}]`)}`;
 }
 
 async function processController(ip) {
@@ -74,14 +82,25 @@ async function processController(ip) {
     }
 
     // 5. Connected, but some rooms/groups could not be read.
+    let healthy = true;
     if (result.failed.length > 0) {
         const msg = describeFailedGroups(result.failed, total);
         console.error(`[HealthCheck] [${ip}] ${msg}`);
         await reportControllerFailure(ip, msg, 'group_read_error');
-        return;
+        healthy = false;
     }
 
-    await reportControllerRecovered(ip);
+    // 6. Read fine, but the controller flags units as in error (ErrorSign=ON, "?" in its web UI) —
+    //    e.g. lost power or M-NET communication. The values read for those rooms are placeholders.
+    const errored = Object.values(result.states).filter(s => s.error === true);
+    if (errored.length > 0) {
+        const msg = describeErrorGroups(errored, total);
+        console.error(`[HealthCheck] [${ip}] ${msg}`);
+        await reportControllerFailure(ip, msg, 'unit_error');
+        healthy = false;
+    }
+
+    if (healthy) await reportControllerRecovered(ip);
 }
 
 async function runHealthCheck() {

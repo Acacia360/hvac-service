@@ -1,5 +1,5 @@
-const { ok } = require('../utils/response');
-const { getAllClients, controlAll, persistCommandResult } = require('../services/deviceRegistry.service');
+const { ok, fail } = require('../utils/response');
+const { getAllClients, controlAll, persistCommandResult, unitErrorMessage } = require('../services/deviceRegistry.service');
 
 /** POST /api/devices/:ip/units/all/control — control ALL units on one device */
 async function controlAllOnDevice(req, res) {
@@ -16,6 +16,7 @@ async function controlAllOnDevice(req, res) {
 async function controlUnit(req, res) {
     const state = await req.client.controlGroup(req.params.group, req.body);
     await persistCommandResult(req.ip_, req.params.group, state);
+    if (state.error === true) return fail(res, unitErrorMessage(state.name), 502);
     ok(res, { ip: req.ip_, unit: state, message: `Group ${req.params.group} updated` });
 }
 

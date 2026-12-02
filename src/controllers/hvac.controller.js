@@ -1,7 +1,7 @@
 const { ok, fail } = require('../utils/response');
 const HVAC = require('../models/HVAC');
-const { getOrCreateClient, persistStates } = require('../services/deviceRegistry.service');
-const { syncStatesToDb, stateToHvacFields } = require('../services/hvacSync.service');
+const { getOrCreateClient, persistStates, unitErrorMessage } = require('../services/deviceRegistry.service');
+const { syncStatesToDb, hvacFieldsForRow } = require('../services/hvacSync.service');
 const { recordAction } = require('../services/hvacHistory.service');
 
 /** GET /api/hvac/:ip — live-refreshes every group on the controller, persists it, then returns HVAC rooms for it */
@@ -64,7 +64,11 @@ async function controlRoom(req, res) {
         };
     }
 
-    await room.update(stateToHvacFields(state));
+    await room.update(hvacFieldsForRow(room, state));
+
+    // The controller took the command but reports the unit in error, so it never reached the room.
+    if (state.error === true) return fail(res, unitErrorMessage(room.hvac_id), 502);
+
     await recordAction(room, state, 'app');
 
     ok(res, { message: `Room ${room.hvac_id} updated`, room });

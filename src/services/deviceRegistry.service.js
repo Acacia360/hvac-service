@@ -5,7 +5,7 @@
 
 const { AE200Client } = require('./ae200-client');
 const HVAC = require('../models/HVAC');
-const { syncStatesToDb, stateToHvacFields } = require('./hvacSync.service');
+const { syncStatesToDb, hvacFieldsForRow } = require('./hvacSync.service');
 const { recordAction } = require('./hvacHistory.service');
 const wsHub = require('./wsHub.service');
 
@@ -35,13 +35,21 @@ function persistStates(ip, states, source) {
     return result;
 }
 
-/** Store the state returned by a command sent through the API and log it as an "app" action. */
+/**
+ * Store the state returned by a command sent through the API and log it as an "app" action.
+ * A unit in controller error only gets its error flag stored — the command did not reach it.
+ */
 async function persistCommandResult(ip, group, state) {
     const row = await HVAC.findOne({ where: { hvac_controller_ip: ip, hvac_group_id: Number(group) } });
     if (!row) return null;
-    await row.update(stateToHvacFields(state));
-    await recordAction(row, state, 'app');
+    await row.update(hvacFieldsForRow(row, state));
+    if (state.error !== true) await recordAction(row, state, 'app');
     return row;
+}
+
+/** Message for an API caller when the controller reports the unit in error after a command */
+function unitErrorMessage(name) {
+    return `Unit ${name} is in error at the controller (not responding) — command not applied`;
 }
 
 /** Handles states the client produces on its own (device pushes, or timer polling if enabled). */
@@ -119,7 +127,8 @@ async function controlAll(client, params) {
             const state = await client.controlGroup(g.group, params);
             await persistCommandResult(client.ip, g.group, state);
 
-            results.push({ group: g.group, name: g.name, success: true, unit: state });
+            if (state.error === true) results.push({ group: g.group, name: g.name, success: false, error: unitErrorMessage(g.name) });
+            else results.push({ group: g.group, name: g.name, success: true, unit: state });
         } catch (err) {
             results.push({ group: g.group, name: g.name, success: false, error: err.message });
         }
@@ -138,6 +147,7 @@ module.exports = {
     getKnownControllerIps,
     persistStates,
     persistCommandResult,
+    unitErrorMessage,
     controlAll,
     disconnectAll,
 };

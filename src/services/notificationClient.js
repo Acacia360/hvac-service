@@ -6,9 +6,10 @@ const ERROR_TEXT = {
     unreachable:      ip => `HVAC controller "${ip}" is not connected and needs attention.`,
     group_read_error: ip => `HVAC controller "${ip}" is connected but some rooms could not be read.`,
     db_write_error:   ip => `HVAC controller "${ip}" data could not be saved to the database.`,
+    unit_error:       ip => `HVAC controller "${ip}" is reporting rooms in error — the units are not responding.`,
 };
 
-/** Create a device error notification in notifications-service. errorType: "unreachable" | "group_read_error" | "db_write_error". */
+/** Create a device error notification in notifications-service. errorType: "unreachable" | "group_read_error" | "db_write_error" | "unit_error". */
 async function createDeviceErrorNotification({ controllerIp, propertyId, errorMessage, errorType = 'unreachable' }) {
     try {
         const text = (ERROR_TEXT[errorType] || ERROR_TEXT.unreachable)(controllerIp);

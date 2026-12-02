@@ -36,18 +36,24 @@ jest.mock('../services/deviceRegistry.service', () => ({
     })),
   })),
   getKnownControllerIps: jest.fn(async () => []),
+  persistStates: jest.fn().mockResolvedValue({ updated: [], untracked: [], changed: [] }),
+  unitErrorMessage: jest.fn((name) => `Unit ${name} is in error`),
   disconnectAll: jest.fn(),
 }));
 
-jest.mock('../services/hvacSync.service', () => ({
-  syncStatesToDb: jest.fn().mockResolvedValue({ updated: [], untracked: [] }),
-  stateToHvacFields: jest.fn((state) => ({
+jest.mock('../services/hvacSync.service', () => {
+  const toFields = (state) => ({
     hvac_status: state.hvac_status,
     hvac_temperature: state.hvac_temperature,
     hvac_operation_mode: state.hvac_operation_mode,
     hvac_fan_speed: state.hvac_fan_speed,
-  })),
-}));
+  });
+  return {
+    syncStatesToDb: jest.fn().mockResolvedValue({ updated: [], untracked: [] }),
+    stateToHvacFields: jest.fn(toFields),
+    hvacFieldsForRow: jest.fn((row, state) => toFields(state)),
+  };
+});
 
 jest.mock('../services/hvacHistory.service', () => ({
   recordAction: jest.fn().mockResolvedValue(true),
